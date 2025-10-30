@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>House and Compound Generator</title>
+  <style>
+    body { font-family: monospace; white-space: pre; background: #111; color: #0f0; }
+    #map { line-height: 1.2; }
+  </style>
+</head>
+<body>
+  <h2>2D Topdown House and Compound Generator</h2>
+  <div id="controls-wrapper" style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin-bottom: 10px;">
+    <div id="houseControls" style="margin-top: 5px;">
+      <label for="roomSize">Room Size:</label>
+      <input type="number" id="roomSize" value="30" min="10" max="100" style="width: 60px;">
+      <label for="preset">Preset:</label>
+      <select id="preset" onchange="applyPreset()" style="margin-right: 10px;">
+        <option value="baby">Baby (0-9) 0% Happiness</option>
+        <option value="tiny">Tiny (10-19) 4% Happiness</option>
+        <option value="small">Small (20-24) 8% Happiness</option>
+        <option value="mediocre">Mediocre (25-29) 10% Happiness</option>
+        <option value="decent" selected>Decent (30-39) 12% Happiness</option>
+        <option value="large">Large (40-49) 15% Happiness</option>
+        <option value="huge">Huge (50-59 tiles) 18% Happiness</option>
+        <option value="enormous">Enormous (60+ tiles) 20% Happiness</option>
+      </select>
+      <button onclick="generateHouseSet()">Generate 6 Houses</button>
+    </div>
+    <div id="compoundControls" style="margin-top: 5px;">
+      <label>Number of Houses:</label>
+      <input type="number" id="compoundCount" value="12" min="1" max="50" style="width: 60px;">
+    
+      <label>Room Size Range:</label>
+      <input type="number" id="compoundMin" value="30" min="0" style="width: 60px;"> -
+      <input type="number" id="compoundMax" value="50" min="0" style="width: 60px;">
+    
+      <button onclick="generateCompound()">Generate Compound</button>
+    </div>
+    <div style="margin-top: 5px;">
+      <label>Snakiness (0 = round, 1 = snaky):</label>
+      <input type="range" id="snakiness" value="0.3" min="0" max="1" step="0.05">
+    </div>
+  </div>
+
+  
+  <div id="map-container" style="display: flex; flex-wrap: wrap; gap: 20px;"></div>
+  
+  <script>
+    const width = 30;
+    const height = 16;
+    const mapEl = document.getElementById("map");
+
+    const happinessLevels = [
+      { name: "Baby", min: 0, max: 9, percent: 0 },
+      { name: "Tiny", min: 10, max: 19, percent: 4 },
+      { name: "Small", min: 20, max: 24, percent: 8 },
+      { name: "Mediocre", min: 25, max: 29, percent: 10 },
+      { name: "Decent", min: 30, max: 39, percent: 12 },
+      { name: "Large", min: 40, max: 49, percent: 15 },
+      { name: "Huge", min: 50, max: 59, percent: 18 },
+      { name: "Enormous", min: 60, max: Infinity, percent: 20 }
+    ];
+
+    function getHappiness(roomSize) {
+      for (const level of happinessLevels) {
+        if (roomSize >= level.min && roomSize <= level.max) {
+          return level;
+        }
+      }
+      return { name: "Unknown", percent: 0 };
+    }
+
+    function applyPreset() {
+      const preset = document.getElementById("preset").value;
+      const roomSizeInput = document.getElementById("roomSize");
+
+      const presets = {
+        baby: [0, 9],
+        tiny: [10, 19],
+        small: [20, 24],
+        mediocre: [25, 29],
+        decent: [30, 39],
+        large: [40, 49],
+        huge: [50, 59],
+        enormous: [60, 80]
+      };
+
+
+      if (preset && presets[preset]) {
+        const [min, max] = presets[preset];
+        const randomSize = Math.floor(Math.random() * (max - min + 1)) + min;
+        roomSizeInput.value = randomSize;
+      }
+    }
+
+    function isOccupied(grid, x, y) {
+      return grid[y]?.[x] === "." || grid[y]?.[x] === "#";
+    }
+
+    function hasBufferZone(grid, x, y, w, h) {
+      for (let dy = -2; dy <= h + 1; dy++) {
+        for (let dx = -2; dx <= w +1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (grid[ny]?.[nx] === "." || grid[ny]?.[nx] === "#") {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    function generateHouseSet(count = 6) {
+      const container = document.getElementById("map-container");
+      container.innerHTML = "";
+
+      const roomSizeInput = document.getElementById("roomSize");
+      const roomSize = parseInt(roomSizeInput.value) || 30;
+      const snakiness = parseFloat(document.getElementById("snakiness").value) || 0.3;
+
+      for (let i = 0; i < count; i++) {
+        const grid = Array.from({ length: height }, () => Array(width).fill(" "));
+
+        const margin = 3;
+        const seedX = Math.floor(Math.random() * (width - margin * 2)) + margin;
+        const seedY = Math.floor(Math.random() * (height - margin * 2)) + margin;
+
+        // Place guaranteed 3x2 floor patch
+        for (let dy = 0; dy < 2; dy++) {
+          for (let dx = 0; dx < 3; dx++) {
+            grid[seedY + dy][seedX + dx] = ".";
+          }
+        }
+
+        // Grow room from center of patch
+        const growX = seedX + 1;
+        const growY = seedY + 1;
+        if (roomSize > 0) {
+          growRoom(grid, growX, growY, roomSize, width, height, snakiness);
+        }
+        addWalls(grid, width, height);
+        cleanUpWalls(grid, width, height);
+        //addDoor(grid);
+        const floorCount = grid.flat().filter(c => c === ".").length;
+        const happiness = getHappiness(floorCount);
+
+        const mapText = grid.map(row => row.join("")).join("\n");
+
+        const mapDiv = document.createElement("div");
+        mapDiv.style.whiteSpace = "pre";
+        mapDiv.style.fontFamily = "monospace";
+        mapDiv.style.background = "#222";
+        mapDiv.style.color = "#0f0";
+        mapDiv.style.padding = "10px";
+        mapDiv.style.border = "1px solid #444";
+        mapDiv.style.position = "relative";
+
+        const label = document.createElement("div");
+        label.textContent = `🧠 ${happiness.name} (${floorCount} tiles) — ${happiness.percent}% Happiness`;
+        label.style.position = "absolute";
+        label.style.top = "5px";
+        label.style.left = "5px";
+        label.style.fontSize = "12px";
+        label.style.color = "#fff";
+        label.style.background = "#444";
+        label.style.padding = "2px 6px";
+        label.style.borderRadius = "4px";
+
+        mapDiv.appendChild(label);
+        mapDiv.textContent += "\n" + mapText;
+
+        container.appendChild(mapDiv);
+      }
+    }
+
+    function generateCompound() {
+      const container = document.getElementById("map-container");
+      container.innerHTML = "";
+
+      const count = parseInt(document.getElementById("compoundCount").value) || 6;
+      const minSize = parseInt(document.getElementById("compoundMin").value) || 10;
+      const maxSize = parseInt(document.getElementById("compoundMax").value) || 40;
+
+      const gridWidth = 80;
+      const gridHeight = 40;
+      const grid = Array.from({ length: gridHeight }, () => Array(gridWidth).fill(" "));
+      const snakiness = parseFloat(document.getElementById("snakiness").value) || 0.3;
+
+      let attempts = 0;
+      let placed = 0;
+
+      while (placed < count && attempts < count * 20) {
+        const roomSize = Math.floor(Math.random() * (maxSize - minSize + 1)) + minSize;
+        const seedX = Math.floor(Math.random() * (gridWidth - 10)) + 1;
+        const seedY = Math.floor(Math.random() * (gridHeight - 6)) + 1;
+
+        const patchX = seedX;
+        const patchY = seedY;
+        const patchW = 3;
+        const patchH = 2;
+
+        if (!hasBufferZone(grid, patchX, patchY, patchW, patchH)) {
+          attempts++;
+          continue;
+        }
+
+        // Place 3x2 seed patch
+        for (let dy = 0; dy < patchH; dy++) {
+          for (let dx = 0; dx < patchW; dx++) {
+            grid[patchY + dy][patchX + dx] = ".";
+          }
+        }
+
+        // Grow room
+        growRoom(grid, patchX + 1, patchY + 1, roomSize, gridWidth, gridHeight, snakiness);
+
+        placed++;
+        attempts = 0; // reset attempts for next house
+      }
+
+      addWalls(grid, gridWidth, gridHeight);
+      cleanUpWalls(grid, gridWidth, gridHeight);
+      //addDoor(grid);
+
+      const mapText = grid.map(row => row.join("")).join("\n");
+
+      const mapDiv = document.createElement("div");
+      mapDiv.style.whiteSpace = "pre";
+      mapDiv.style.fontFamily = "monospace";
+      mapDiv.style.background = "#222";
+      mapDiv.style.color = "#0f0";
+      mapDiv.style.padding = "10px";
+      mapDiv.style.border = "1px solid #444";
+      mapDiv.textContent = mapText;
+
+      container.appendChild(mapDiv);
+    }
+
+    function growRoom(grid, x, y, size, gridWidth, gridHeight, snakiness = 0.3) {
+      const queue = [[x, y]];
+      const visited = new Set();
+      let count = 0;
+
+      while (queue.length && count < size) {
+        // Randomly choose BFS or DFS behavior
+        const useDFS = Math.random() < snakiness; // 30% chance to go snaky
+        const [cx, cy] = useDFS ? queue.pop() : queue.shift();
+
+        const key = `${cx},${cy}`;
+        if (visited.has(key)) continue;
+        visited.add(key);
+
+        if (cx < 1 || cy < 1 || cx >= gridWidth - 1 || cy >= gridHeight - 1) continue;
+
+        if (grid[cy][cx] === " ") {
+          grid[cy][cx] = ".";
+          count++;
+        }
+
+        const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+        dirs.sort(() => Math.random() - 0.5); // Shuffle directions
+
+        for (const [dx, dy] of dirs) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          const nkey = `${nx},${ny}`;
+          if (!visited.has(nkey) && grid[ny]?.[nx] === " ") {
+            queue.push([nx, ny]);
+          }
+        }
+      }
+    }
+
+    function addWalls(grid, gridWidth, gridHeight) {
+      for (let y = 1; y < gridHeight - 1; y++) {
+        for (let x = 1; x < gridWidth - 1; x++) {
+          if (grid[y][x] === ".") {
+            for (let dy = -1; dy <= 1; dy++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                const ny = y + dy;
+                const nx = x + dx;
+                if (grid[ny]?.[nx] === " ") {
+                  grid[ny][nx] = "#";
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    function addDoor(grid) {
+      const wallTiles = [];
+      for (let y = 1; y < height - 1; y++) {
+        for (let x = 1; x < width - 1; x++) {
+          if (grid[y][x] === "#" &&
+              ["."].includes(grid[y-1][x]) || ["."].includes(grid[y+1][x]) ||
+              ["."].includes(grid[y][x-1]) || ["."].includes(grid[y][x+1])) {
+            wallTiles.push([x, y]);
+          }
+        }
+      }
+      if (wallTiles.length) {
+        const [dx, dy] = wallTiles[Math.floor(Math.random() * wallTiles.length)];
+        grid[dy][dx] = "D";
+      }
+    }
+
+    function cleanUpWalls(grid, gridWidth, gridHeight) {
+      let changed;
+      do {
+        changed = false;
+        for (let y = 1; y < gridHeight - 1; y++) {
+          for (let x = 1; x < gridWidth - 1; x++) {
+            if (grid[y][x] === "#") {
+              let floorCount = 0;
+              if (grid[y - 1][x] === ".") floorCount++;
+              if (grid[y + 1][x] === ".") floorCount++;
+              if (grid[y][x - 1] === ".") floorCount++;
+              if (grid[y][x + 1] === ".") floorCount++;
+              if (floorCount >= 3) {
+                grid[y][x] = ".";
+                changed = true;
+              }
+            }
+          }
+        }
+      } while (changed);
+    }
+
+    generateHouseSet();
+  </script>
+  <footer>
+    Author: Simon Kay
+  </footer>
+</body>
+</html>
